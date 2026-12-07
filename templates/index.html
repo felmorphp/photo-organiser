@@ -23,17 +23,21 @@
 
     <!-- Stats -->
     <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-number">{{ total_photos }}</div>
-        <div class="stat-label">Total registradas</div>
-      </div>
       <div class="stat-card green">
         <div class="stat-number">{{ copied }}</div>
-        <div class="stat-label">Copiadas</div>
+        <div class="stat-label">Fotos copiadas</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-number">{{ videos }}</div>
+        <div class="stat-label">Videos copiados</div>
       </div>
       <div class="stat-card orange">
         <div class="stat-number">{{ pending }}</div>
         <div class="stat-label">Pendientes</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-number">{{ skipped }}</div>
+        <div class="stat-label">Omitidas ({{ duplicates }} dup · {{ screenshots }} capturas)</div>
       </div>
       <div class="stat-card red">
         <div class="stat-number">{{ errors }}</div>

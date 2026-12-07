@@ -229,19 +229,27 @@ def get_photos_filtered(
 
 def get_stats() -> dict:
     with _connect() as conn:
-        total  = conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
-        copied = conn.execute("SELECT COUNT(*) FROM photos WHERE status='copied'").fetchone()[0]
-        errors = conn.execute("SELECT COUNT(*) FROM photos WHERE status='error'").fetchone()[0]
-        years  = conn.execute(
+        total       = conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+        copied      = conn.execute("SELECT COUNT(*) FROM photos WHERE status='copied'").fetchone()[0]
+        pending     = conn.execute("SELECT COUNT(*) FROM photos WHERE status='todo'").fetchone()[0]
+        duplicates  = conn.execute("SELECT COUNT(*) FROM photos WHERE status='duplicada'").fetchone()[0]
+        screenshots = conn.execute("SELECT COUNT(*) FROM photos WHERE status='screenshot'").fetchone()[0]
+        errors      = conn.execute("SELECT COUNT(*) FROM photos WHERE status='error'").fetchone()[0]
+        videos      = conn.execute("SELECT COUNT(*) FROM videos WHERE status='copied'").fetchone()[0]
+        years       = conn.execute(
             "SELECT DISTINCT strftime('%Y', date_taken) AS y "
-            "FROM photos WHERE date_taken IS NOT NULL ORDER BY y DESC"
+            "FROM photos WHERE status='copied' AND date_taken IS NOT NULL ORDER BY y DESC"
         ).fetchall()
     return {
-        "total":   total,
-        "copied":  copied,
-        "pending": total - copied - errors,
-        "errors":  errors,
-        "years":   [r["y"] for r in years if r["y"]],
+        "total":       total,
+        "copied":      copied,
+        "pending":     pending,
+        "duplicates":  duplicates,
+        "screenshots": screenshots,
+        "skipped":     duplicates + screenshots,
+        "errors":      errors,
+        "videos":      videos,
+        "years":       [r["y"] for r in years if r["y"]],
     }
 
 
