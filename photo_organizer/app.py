@@ -32,6 +32,7 @@ from .database import (
     get_stats,
     get_video_paths,
     init_db,
+    set_custom_location,
 )
 from .copier import copy_photos, prebuild_folders
 from .scanner import scan_directory
@@ -128,6 +129,22 @@ def api_gallery_weeks(year: int, month: int):
     if month < 1 or month > 12:
         return jsonify({"error": "Invalid month"}), 400
     return jsonify(get_gallery_weeks(year, month))
+
+
+@app.route("/api/gallery/location", methods=["POST"])
+def api_gallery_set_location():
+    data = request.get_json(force=True) or {}
+    try:
+        year = int(data.get("year"))
+        month = int(data.get("month"))
+        week = int(data.get("week") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid year/month/week"}), 400
+    if month < 1 or month > 12 or week < 0 or week > 4:
+        return jsonify({"error": "Out of range"}), 400
+    label = str(data.get("label") or "").strip()
+    set_custom_location(year, month, week, label)
+    return jsonify({"ok": True, "year": year, "month": month, "week": week, "label": label})
 
 
 @app.route("/api/gallery/years/<int:year>/months/<int:month>/weeks/<int:week>/photos")

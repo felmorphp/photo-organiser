@@ -77,6 +77,36 @@
     return `${baseTitle} <span class="city-suffix">(${cities.join(" - ")})</span>`;
   }
 
+  function formatWeekTitleHtml(baseTitle, cities) {
+    if (!cities || !cities.length) return baseTitle;
+    return `${baseTitle} <span class="week-city-inline">· ${cities.join(" - ")}</span>`;
+  }
+
+  async function promptEditLocation({ year, month, week = 0, currentLabel = "", titleHint = "" }) {
+    const promptMsg = week
+      ? `Ubicación para ${titleHint}\n(Ejemplo: Madrid - Barcelona · Deja vacío para usar el GPS automático)`
+      : `Ubicación para ${titleHint}\n(Ejemplo: Rumanía · o Bucarest - Brașov · Deja vacío para usar el GPS automático)`;
+    const input = window.prompt(promptMsg, currentLabel || "");
+    if (input === null) return;
+    await fetch("/api/gallery/location", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ year, month, week, label: input.trim() }),
+    });
+    // Clear caches so updated location rolls up across week -> month -> year
+    state.yearsCache = null;
+    state.monthsCache.delete(year);
+    state.weeksCache.delete(`${year}-${month}`);
+    if (week) state.photosCache.delete(`${year}-${month}-${week}`);
+    if (state.level === "weeks") {
+      openWeeks(year, month, { direction: "in", push: false });
+    } else if (state.level === "photos") {
+      openWeekPhotos(year, month, state.week, { direction: "in", push: false });
+    } else if (state.level === "months") {
+      openMonths(year, { direction: "in", push: false });
+    }
+  }
+
   function thumbUrl(id, size = 400) {
     return `/api/thumb/${id}?size=${size}`;
   }
@@ -495,6 +525,21 @@
       backBtn.addEventListener("click", () => openMonths(state.year, { direction: "out" }));
       navBtns.appendChild(backBtn);
 
+      const locMonthBtn = document.createElement("button");
+      locMonthBtn.type = "button";
+      locMonthBtn.className = "loc-edit-btn";
+      locMonthBtn.textContent = data.cities && data.cities.length ? "📍 Editar lugar" : "📍 Añadir lugar";
+      locMonthBtn.addEventListener("click", () =>
+        promptEditLocation({
+          year: state.year,
+          month: state.month,
+          week: 0,
+          currentLabel: data.custom_location || (data.cities || []).join(" - "),
+          titleHint: data.base_title || data.title,
+        })
+      );
+      navBtns.appendChild(locMonthBtn);
+
       if (prevMonth) {
         const b = document.createElement("button");
         b.type = "button";
@@ -529,12 +574,31 @@
         titleBtn.type = "button";
         titleBtn.className = "week-title-btn";
         titleBtn.innerHTML = `
-          <span>${formatTitleWithCitiesHtml(w.base_title || w.title, w.cities)}</span>
+          <span>${formatWeekTitleHtml(w.base_title || w.title, w.cities)}</span>
           <span class="week-count-badge">${fmtNum(w.photo_count)} fotos</span>
         `;
         titleBtn.addEventListener("click", () =>
           openWeekPhotos(state.year, state.month, w.week, { direction: "in", originEl: panel })
         );
+
+        const rightActions = document.createElement("div");
+        rightActions.className = "week-panel-actions";
+
+        const locWeekBtn = document.createElement("button");
+        locWeekBtn.type = "button";
+        locWeekBtn.className = "loc-edit-btn";
+        locWeekBtn.textContent = w.cities && w.cities.length ? "📍 Editar" : "📍 Lugar";
+        locWeekBtn.title = "Añadir o cambiar lugar de esta semana";
+        locWeekBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          promptEditLocation({
+            year: state.year,
+            month: state.month,
+            week: w.week,
+            currentLabel: w.custom_location || (w.cities || []).join(" - "),
+            titleHint: w.base_title || w.title,
+          });
+        });
 
         const openBtn = document.createElement("button");
         openBtn.type = "button";
@@ -544,7 +608,8 @@
           openWeekPhotos(state.year, state.month, w.week, { direction: "in", originEl: panel })
         );
 
-        pHead.append(titleBtn, openBtn);
+        rightActions.append(locWeekBtn, openBtn);
+        pHead.append(titleBtn, rightActions);
         panel.appendChild(pHead);
 
         const strip = document.createElement("div");
@@ -661,7 +726,7 @@
 
       const left = document.createElement("div");
       left.innerHTML = `
-        <h1 class="view-title">${formatTitleWithCitiesHtml(data.base_title || data.title, data.cities)}</h1>
+        <h1 class="view-title">${formatWeekTitleHtml(data.base_title || data.title, data.cities)}</h1>
         <p class="view-subtitle">
           ${fmtNum(data.photo_count)} ${data.photo_count === 1 ? "foto" : "fotos"}
           ${state.layout === "carousel" && data.photo_count > state.chunkSize
@@ -676,9 +741,24 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "ghost-btn";
-      backBtn.textContent = `← ${weeksData.title}`;
+      backBtn.textContent = `← ${weeksData.base_title || weeksData.title}`;
       backBtn.addEventListener("click", () => openWeeks(state.year, state.month, { direction: "out" }));
       navBtns.appendChild(backBtn);
+
+      const locBtn = document.createElement("button");
+      locBtn.type = "button";
+      locBtn.className = "loc-edit-btn";
+      locBtn.textContent = data.cities && data.cities.length ? "📍 Editar lugar" : "📍 Añadir lugar";
+      locBtn.addEventListener("click", () =>
+        promptEditLocation({
+          year: state.year,
+          month: state.month,
+          week: state.week,
+          currentLabel: data.custom_location || (data.cities || []).join(" - "),
+          titleHint: data.base_title || data.title,
+        })
+      );
+      navBtns.appendChild(locBtn);
 
       if (prevWeek) {
         const b = document.createElement("button");

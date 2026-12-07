@@ -75,6 +75,14 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_videos_status     ON videos(status);
             CREATE INDEX IF NOT EXISTS idx_videos_date_taken ON videos(date_taken);
 
+            CREATE TABLE IF NOT EXISTS custom_locations (
+                year   INTEGER NOT NULL,
+                month  INTEGER NOT NULL,
+                week   INTEGER NOT NULL DEFAULT 0,
+                label  TEXT    NOT NULL,
+                PRIMARY KEY (year, month, week)
+            );
+
             CREATE TABLE IF NOT EXISTS scan_jobs (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_dir   TEXT    NOT NULL,
@@ -285,6 +293,13 @@ SPANISH_MONTHS = {
 }
 
 
+def _split_label_cities(label: str) -> list:
+    if not label:
+        return []
+    parts = [p.strip() for p in label.replace(",", "-").split("-")]
+    return [p for p in parts if p]
+
+
 def _dedupe_cities(city_list, max_cities: int = 3) -> list:
     seen = set()
     out = []
@@ -303,10 +318,48 @@ def _dedupe_cities(city_list, max_cities: int = 3) -> list:
     return out
 
 
-def _title_with_cities(base_title: str, cities: list) -> str:
+def _month_title_with_cities(base_title: str, cities: list) -> str:
     if not cities:
         return base_title
     return f"{base_title} ({' - '.join(cities)})"
+
+
+def _week_title_with_cities(base_title: str, cities: list) -> str:
+    if not cities:
+        return base_title
+    return f"{base_title} · {' - '.join(cities)}"
+
+
+def set_custom_location(year: int, month: int, week: int = 0, label: str = "") -> None:
+    """Save or clear a custom location label for a month (week=0) or week (week=1..4)."""
+    clean = (label or "").strip()
+    with _connect() as conn:
+        if not clean:
+            conn.execute(
+                "DELETE FROM custom_locations WHERE year=? AND month=? AND week=?",
+                (year, month, week),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO custom_locations (year, month, week, label)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(year, month, week) DO UPDATE SET label=excluded.label""",
+                (year, month, week, clean),
+            )
+        conn.commit()
+
+
+def _get_custom_locations_map(conn, year: int | None = None) -> dict:
+    if year is not None:
+        rows = conn.execute(
+            "SELECT year, month, week, label FROM custom_locations WHERE year=?",
+            (year,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT year, month, week, label FROM custom_locations"
+        ).fetchall()
+    return {(r["year"], r["month"], r["week"]): r["label"] for r in rows}
 
 
 def _top_cities_for_range(conn, start_str: str, end_str: str, max_cities: int = 3) -> list:
@@ -322,6 +375,23 @@ def _top_cities_for_range(conn, start_str: str, end_str: str, max_cities: int = 
     return _dedupe_cities([r["city"] for r in rows], max_cities=max_cities)
 
 
+def _resolve_month_cities(conn, custom_map: dict, year: int, month: int, m_start: str, m_end: str) -> tuple[list, str]:
+    """Return (cities_list, custom_month_label). Priority: month custom -> week customs + EXIF GPS."""
+    month_custom = custom_map.get((year, month, 0), "")
+    if month_custom:
+        return _dedupe_cities(_split_label_cities(month_custom), max_cities=4), month_custom
+
+    week_custom_cities = []
+    for w in (1, 2, 3, 4):
+        lbl = custom_map.get((year, month, w))
+        if lbl:
+            week_custom_cities.extend(_split_label_cities(lbl))
+
+    exif_cities = _top_cities_for_range(conn, m_start, m_end, max_cities=3)
+    combined = _dedupe_cities(week_custom_cities + exif_cities, max_cities=3)
+    return combined, ""
+
+
 def get_gallery_years() -> list:
     """
     Return all years with copied photos/videos, sorted descending, each with
@@ -330,6 +400,7 @@ def get_gallery_years() -> list:
     import random
 
     with _connect() as conn:
+        custom_map = _get_custom_locations_map(conn)
         photo_rows = conn.execute(
             """SELECT substr(date_taken, 1, 4) AS y,
                       COUNT(*) AS photo_count,
@@ -355,8 +426,9 @@ def get_gallery_years() -> list:
             y = r["y"]
             if not y or not y.isdigit():
                 continue
+            yi = int(y)
             y_start = f"{y}-01-01"
-            y_end = f"{int(y) + 1:04d}-01-01"
+            y_end = f"{yi + 1:04d}-01-01"
             cnt = r["photo_count"]
             offset = random.randint(0, max(cnt - 1, 0))
             cover_row = conn.execute(
@@ -365,9 +437,14 @@ def get_gallery_years() -> list:
                    LIMIT 1 OFFSET ?""",
                 (y_start, y_end, offset),
             ).fetchone()
-            cities = _top_cities_for_range(conn, y_start, y_end, max_cities=3)
+            custom_year_cities = []
+            for (cy, cm, cw), lbl in custom_map.items():
+                if cy == yi:
+                    custom_year_cities.extend(_split_label_cities(lbl))
+            exif_cities = _top_cities_for_range(conn, y_start, y_end, max_cities=3)
+            cities = _dedupe_cities(custom_year_cities + exif_cities, max_cities=3)
             years_data.append({
-                "year": int(y),
+                "year": yi,
                 "photo_count": cnt,
                 "video_count": video_counts.get(y, 0),
                 "month_count": r["month_count"],
@@ -380,7 +457,7 @@ def get_gallery_years() -> list:
 def get_gallery_months(year: int) -> list:
     """
     Return all months in *year* that have copied photos, sorted 1..12,
-    each with a random cover_photo_id, preview_ids, and top GPS cities.
+    each with a random cover_photo_id, preview_ids, and top GPS/custom cities.
     """
     import random
 
@@ -388,6 +465,7 @@ def get_gallery_months(year: int) -> list:
     y_end = f"{year + 1:04d}-01-01"
 
     with _connect() as conn:
+        custom_map = _get_custom_locations_map(conn, year)
         rows = conn.execute(
             """SELECT CAST(substr(date_taken, 6, 2) AS INTEGER) AS m,
                       COUNT(*) AS photo_count,
@@ -431,7 +509,7 @@ def get_gallery_months(year: int) -> list:
             sample_ids = random.sample(ids, min(4, len(ids))) if ids else []
             if cover_id and cover_id not in sample_ids:
                 sample_ids = [cover_id] + sample_ids[:3]
-            cities = _top_cities_for_range(conn, m_start, m_end, max_cities=3)
+            cities, custom_label = _resolve_month_cities(conn, custom_map, year, m, m_start, m_end)
             m_name = SPANISH_MONTHS[m]
             base_title = f"{m_name.capitalize()} {year}"
             months_data.append({
@@ -440,7 +518,8 @@ def get_gallery_months(year: int) -> list:
                 "name": m_name.capitalize(),
                 "base_title": base_title,
                 "cities": cities,
-                "title": _title_with_cities(base_title, cities),
+                "custom_location": custom_label,
+                "title": _month_title_with_cities(base_title, cities),
                 "photo_count": r["photo_count"],
                 "video_count": video_counts.get(m, 0),
                 "weeks_count": r["weeks_count"],
@@ -453,7 +532,7 @@ def get_gallery_months(year: int) -> list:
 def get_gallery_weeks(year: int, month: int) -> dict:
     """
     Return all weeks (W1..W4) with copied photos in (year, month), each with
-    its Spanish title + GPS cities (e.g. 'Semana 1 · 1 al 7 de marzo 2025 (Torrevieja)'),
+    its Spanish title + GPS/custom cities (e.g. 'Semana 1 del 1 al 7 de enero 2026 · Madrid - Barcelona'),
     photo count, preview_ids, and any videos for the month.
     """
     import calendar
@@ -472,6 +551,7 @@ def get_gallery_weeks(year: int, month: int) -> dict:
     m_end = f"{year + 1:04d}-01-01" if month == 12 else f"{year:04d}-{month + 1:02d}-01"
 
     with _connect() as conn:
+        custom_map = _get_custom_locations_map(conn, year)
         rows = conn.execute(
             """SELECT id, date_taken, city
                FROM photos
@@ -482,7 +562,6 @@ def get_gallery_weeks(year: int, month: int) -> dict:
 
         buckets = {1: [], 2: [], 3: [], 4: []}
         week_city_counts = {1: Counter(), 2: Counter(), 3: Counter(), 4: Counter()}
-        month_city_counts = Counter()
 
         for r in rows:
             dt = r["date_taken"] or ""
@@ -503,7 +582,6 @@ def get_gallery_weeks(year: int, month: int) -> dict:
                 c = str(r["city"]).strip()
                 if c:
                     week_city_counts[w][c] += 1
-                    month_city_counts[c] += 1
 
         weeks_data = []
         for w, d1, d2 in week_ranges:
@@ -516,8 +594,12 @@ def get_gallery_weeks(year: int, month: int) -> dict:
                 step = len(ids) / 8
                 preview_ids = [ids[int(i * step)] for i in range(8)]
             cover_id = random.choice(ids)
-            w_cities = _dedupe_cities([c for c, _ in week_city_counts[w].most_common()], max_cities=3)
-            base_w_title = f"Semana {w} · {d1} al {d2} de {m_name} {year}"
+            w_custom = custom_map.get((year, month, w), "")
+            if w_custom:
+                w_cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=4)
+            else:
+                w_cities = _dedupe_cities([c for c, _ in week_city_counts[w].most_common()], max_cities=3)
+            base_w_title = f"Semana {w} del {d1} al {d2} de {m_name} {year}"
             weeks_data.append({
                 "year": year,
                 "month": month,
@@ -527,7 +609,8 @@ def get_gallery_weeks(year: int, month: int) -> dict:
                 "day_end": d2,
                 "base_title": base_w_title,
                 "cities": w_cities,
-                "title": _title_with_cities(base_w_title, w_cities),
+                "custom_location": w_custom,
+                "title": _week_title_with_cities(base_w_title, w_cities),
                 "short_title": f"Semana {w} ({d1}–{d2} {m_name[:3]})",
                 "photo_count": len(ids),
                 "cover_photo_id": cover_id,
@@ -542,8 +625,8 @@ def get_gallery_weeks(year: int, month: int) -> dict:
             (m_start, m_end),
         ).fetchall()
         videos = [dict(v) for v in video_rows]
+        month_cities, month_custom = _resolve_month_cities(conn, custom_map, year, month, m_start, m_end)
 
-    month_cities = _dedupe_cities([c for c, _ in month_city_counts.most_common()], max_cities=3)
     base_m_title = f"{m_name.capitalize()} {year}"
     return {
         "year": year,
@@ -551,7 +634,8 @@ def get_gallery_weeks(year: int, month: int) -> dict:
         "month_name": m_name.capitalize(),
         "base_title": base_m_title,
         "cities": month_cities,
-        "title": _title_with_cities(base_m_title, month_cities),
+        "custom_location": month_custom,
+        "title": _month_title_with_cities(base_m_title, month_cities),
         "weeks": weeks_data,
         "videos": videos,
     }
@@ -560,7 +644,7 @@ def get_gallery_weeks(year: int, month: int) -> dict:
 def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
     """
     Return all copied photos for a specific (year, month, week) ordered
-    chronologically, plus top GPS cities for that week.
+    chronologically, plus top GPS/custom cities for that week.
     """
     import calendar
     from collections import Counter
@@ -579,6 +663,7 @@ def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
         end_str = f"{year:04d}-{month + 1:02d}-01"
 
     with _connect() as conn:
+        custom_map = _get_custom_locations_map(conn, year)
         rows = conn.execute(
             """SELECT id, filename, date_taken, width, height, size_bytes, city
                FROM photos
@@ -588,9 +673,13 @@ def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
         ).fetchall()
 
     photos = [dict(r) for r in rows]
-    c_counts = Counter(str(p["city"]).strip() for p in photos if p.get("city"))
-    cities = _dedupe_cities([c for c, _ in c_counts.most_common()], max_cities=3)
-    base_title = f"Semana {week} · {d1} al {d2} de {m_name} {year}"
+    w_custom = custom_map.get((year, month, week), "")
+    if w_custom:
+        cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=4)
+    else:
+        c_counts = Counter(str(p["city"]).strip() for p in photos if p.get("city"))
+        cities = _dedupe_cities([c for c, _ in c_counts.most_common()], max_cities=3)
+    base_title = f"Semana {week} del {d1} al {d2} de {m_name} {year}"
     return {
         "year": year,
         "month": month,
@@ -601,7 +690,8 @@ def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
         "month_name": m_name.capitalize(),
         "base_title": base_title,
         "cities": cities,
-        "title": _title_with_cities(base_title, cities),
+        "custom_location": w_custom,
+        "title": _week_title_with_cities(base_title, cities),
         "photo_count": len(photos),
         "photos": photos,
     }
