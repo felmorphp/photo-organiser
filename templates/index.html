@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Panel — Photo Organizer</title>
+  <link rel="stylesheet" href="/static/style.css"/>
+</head>
+<body>
+  <nav>
+    <span class="logo">📷 Photo Organizer</span>
+    <a href="/" class="active">Panel</a>
+    <a href="/photos">Galería Visual</a>
+  </nav>
+
+  <main>
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1rem; margin-bottom:1.5rem;">
+      <h1 style="margin-bottom:0;">Panel de Control</h1>
+      <a href="/photos" style="display:inline-flex; align-items:center; gap:.5rem; padding:.6rem 1.25rem; background:#2563eb; color:#fff; border-radius:999px; text-decoration:none; font-weight:600; font-size:.95rem;">
+        Abrir Galería en Carrusel →
+      </a>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-number">{{ total_photos }}</div>
+        <div class="stat-label">Total registradas</div>
+      </div>
+      <div class="stat-card green">
+        <div class="stat-number">{{ copied }}</div>
+        <div class="stat-label">Copiadas</div>
+      </div>
+      <div class="stat-card orange">
+        <div class="stat-number">{{ pending }}</div>
+        <div class="stat-label">Pendientes</div>
+      </div>
+      <div class="stat-card red">
+        <div class="stat-number">{{ errors }}</div>
+        <div class="stat-label">Errores</div>
+      </div>
+    </div>
+
+    <!-- Step 1: Scan -->
+    <section class="card">
+      <h2>1 &mdash; Escanear carpeta de origen</h2>
+      <p>Indica la carpeta de origen en tu disco. Las fotos se registran en la base de datos antes de copiarse.</p>
+      <div class="form-row">
+        <input id="source-dir" type="text" value="{{ default_source }}" placeholder="/Volumes/second/122026" />
+        <button onclick="scan()">Escanear ahora</button>
+      </div>
+      <div id="scan-msg" class="msg"></div>
+    </section>
+
+    <!-- Step 2: Copy -->
+    <section class="card">
+      <h2>2 &mdash; Organizar en disco de destino</h2>
+      <p>Copia las fotos pendientes ordenadas por <strong>Año &rarr; Mes &rarr; W1/W2/W3/W4</strong>.</p>
+      <div class="form-row">
+        <input id="dest-dir" type="text" value="{{ default_dest }}" placeholder="/Volumes/first/fotos" />
+        <button onclick="copyPhotos()">Copiar y organizar</button>
+      </div>
+      <div id="copy-msg" class="msg"></div>
+    </section>
+
+    <!-- Recent Jobs -->
+    <section class="card">
+      <h2>Trabajos recientes</h2>
+      <div id="jobs-table"><em>Cargando&hellip;</em></div>
+    </section>
+
+    <!-- Browse by year -->
+    {% if years %}
+    <section class="card">
+      <h2>Explorar galería por año</h2>
+      <div class="year-list">
+        {% for y in years %}
+        <a class="year-badge" href="/photos?year={{ y }}">{{ y }}</a>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+  </main>
+
+  <script>
+    async function scan() {
+      const dir = document.getElementById('source-dir').value.trim();
+      if (!dir) return alert('Introduce una carpeta de origen.');
+      const msg = document.getElementById('scan-msg');
+      msg.textContent = 'Escaneando...';
+      msg.className = 'msg';
+      try {
+        const res  = await fetch('/api/scan', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({source_dir: dir}),
+        });
+        const data = await res.json();
+        if (data.error) {
+          msg.textContent = '✗ ' + data.error;
+          msg.className = 'msg error';
+        } else {
+          msg.textContent = '✓ Encontradas ' + data.found + ' foto(s) nueva(s). Recarga para actualizar.';
+          msg.className = 'msg success';
+          loadJobs();
+        }
+      } catch(e) {
+        msg.textContent = '✗ Error de red: ' + e;
+        msg.className = 'msg error';
+      }
+    }
+
+    async function copyPhotos() {
+      const dir = document.getElementById('dest-dir').value.trim();
+      if (!dir) return alert('Introduce una carpeta de destino.');
+      const msg = document.getElementById('copy-msg');
+      msg.textContent = 'Copiando... (puede tardar unos minutos)';
+      msg.className = 'msg';
+      try {
+        const res  = await fetch('/api/copy', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({dest_dir: dir}),
+        });
+        const data = await res.json();
+        if (data.error) {
+          msg.textContent = '✗ ' + data.error;
+          msg.className = 'msg error';
+        } else {
+          msg.textContent = `✓ Copiadas: ${data.copied} · Errores: ${data.errors} · Omitidas: ${data.skipped}. Recarga para actualizar.`;
+          msg.className = 'msg success';
+          loadJobs();
+        }
+      } catch(e) {
+        msg.textContent = '✗ Error de red: ' + e;
+        msg.className = 'msg error';
+      }
+    }
+
+    async function loadJobs() {
+      const res  = await fetch('/api/jobs');
+      const jobs = await res.json();
+      const el   = document.getElementById('jobs-table');
+      if (!jobs.length) { el.innerHTML = '<em>Sin trabajos aún.</em>'; return; }
+      let html = `<table>
+        <thead><tr>
+          <th>#</th><th>Origen</th><th>Destino</th>
+          <th>Encontradas</th><th>Copiadas</th><th>Estado</th><th>Inicio</th>
+        </tr></thead><tbody>`;
+      for (const j of jobs) {
+        html += `<tr>
+          <td>${j.id}</td>
+          <td title="${j.source_dir}">${trunc(j.source_dir, 35)}</td>
+          <td title="${j.dest_dir||''}">${trunc(j.dest_dir||'—', 35)}</td>
+          <td>${j.total_found}</td>
+          <td>${j.total_copied}</td>
+          <td><span class="badge ${j.status}">${j.status}</span></td>
+          <td>${j.started_at ? new Date(j.started_at + 'Z').toLocaleString('es-ES') : '—'}</td>
+        </tr>`;
+      }
+      html += '</tbody></table>';
+      el.innerHTML = html;
+    }
+
+    function trunc(s, n) { return s && s.length > n ? s.slice(0, n) + '…' : (s||''); }
+
+    loadJobs();
+  </script>
+</body>
+</html>

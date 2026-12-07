@@ -1,0 +1,19 @@
+# Python / Virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local SQLite databases & logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Generated caches & binaries
+.thumb_cache/
+tools/video_thumb
+
+# Local media folders & OS files
+fotos/
+.DS_Store
+.vscode/

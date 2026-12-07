@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Galería de Fotos — Photo Organizer</title>
+  <link rel="stylesheet" href="/static/gallery.css?v=4"/>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <a href="/photos" class="brand" id="brand-home">
+          <span class="brand-icon" aria-hidden="true">📷</span>
+          <span>Mis Fotos</span>
+        </a>
+        <a href="/" class="nav-pill">Panel</a>
+      </div>
+
+      <nav class="breadcrumbs" id="breadcrumbs" aria-label="Navegación">
+        <button class="crumb active" data-level="years">Años</button>
+      </nav>
+
+      <div class="topbar-actions" id="topbar-actions">
+        <button class="icon-btn" id="btn-shuffle" title="Elegir nuevas portadas aleatorias" hidden>
+          <span aria-hidden="true">🎲</span>
+          <span class="btn-label">Portadas</span>
+        </button>
+
+        <div class="segmented" id="layout-toggle" role="group" aria-label="Modo de vista" hidden>
+          <button class="seg-btn active" data-layout="carousel" title="Vista en carruseles">Carruseles</button>
+          <button class="seg-btn" data-layout="grid" title="Vista en cuadrícula">Cuadrícula</button>
+        </div>
+
+        <label class="chunk-picker" id="chunk-picker" hidden>
+          <span class="sr-only">Fotos por carrusel</span>
+          <select id="chunk-size" title="Fotos por carrusel (máx. 15)">
+            <option value="8">8 / carrusel</option>
+            <option value="12">12 / carrusel</option>
+            <option value="15" selected>15 / carrusel</option>
+          </select>
+        </label>
+
+        <button class="accent-btn" id="btn-slideshow" title="Iniciar presentación en carrusel" hidden>
+          <span aria-hidden="true">▶</span>
+          <span class="btn-label">Presentación</span>
+        </button>
+
+        <button class="icon-btn" id="btn-theme" title="Cambiar tema claro/oscuro" aria-label="Cambiar tema">
+          <span id="theme-icon" aria-hidden="true">☀️</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage" id="stage" aria-live="polite">
+    <div class="loading-state" id="initial-loader">
+      <div class="spinner"></div>
+      <p>Cargando tu galería…</p>
+    </div>
+  </main>
+
+  <!-- Fullscreen Photo Lightbox Dialog -->
+  <dialog class="lightbox" id="lightbox" aria-label="Visor de fotos">
+    <div class="lb-progress-track">
+      <div class="lb-progress-bar" id="lb-progress"></div>
+    </div>
+
+    <div class="lb-topbar">
+      <div class="lb-meta">
+        <span class="lb-counter" id="lb-counter">1 / 1</span>
+        <span class="lb-date" id="lb-date"></span>
+        <span class="lb-dims" id="lb-dims"></span>
+      </div>
+      <div class="lb-controls">
+        <button class="lb-btn" id="lb-play" title="Presentación automática (Espacio)">▶ Presentación</button>
+        <button class="lb-btn" id="lb-zoom" title="Zoom (Z)">🔍 Zoom</button>
+        <a class="lb-btn" id="lb-download" href="#" download title="Descargar original">⬇ Original</a>
+        <button class="lb-btn lb-close" id="lb-close" title="Cerrar (Esc)" aria-label="Cerrar">✕</button>
+      </div>
+    </div>
+
+    <div class="lb-canvas" id="lb-canvas">
+      <button class="lb-nav lb-prev" id="lb-prev" aria-label="Foto anterior" title="Anterior (←)">‹</button>
+      <figure class="lb-figure" id="lb-figure">
+        <img id="lb-img" alt="" draggable="false"/>
+        <div class="lb-spinner" id="lb-spinner" hidden></div>
+      </figure>
+      <button class="lb-nav lb-next" id="lb-next" aria-label="Foto siguiente" title="Siguiente (→)">›</button>
+    </div>
+
+    <div class="lb-filmstrip" id="lb-filmstrip" aria-label="Miniaturas"></div>
+  </dialog>
+
+  <!-- Video Player Dialog -->
+  <dialog class="video-modal" id="video-modal" aria-label="Reproductor de video">
+    <div class="vm-header">
+      <span class="vm-title" id="vm-title">Video</span>
+      <button class="lb-btn lb-close" id="vm-close" aria-label="Cerrar">✕</button>
+    </div>
+    <video id="vm-player" controls playsinline preload="metadata"></video>
+  </dialog>
+
+  <script>
+    window.__INITIAL_STATE__ = {
+      year: {{ initial_year|tojson }},
+      month: {{ initial_month|tojson }},
+      week: {{ initial_week|tojson }},
+    };
+  </script>
+  <script src="/static/gallery.js?v=4" defer></script>
+</body>
+</html>
