@@ -15,10 +15,15 @@
   // -- State ----------------------------------------------------------------
 
   const state = {
-    level: "years",           // "years" | "months" | "weeks" | "photos"
+    level: "years",           // "years" | "months" | "weeks" | "photos" | "search" | "city" | "map"
     year: null,
     month: null,
     week: null,
+    city: null,
+    searchQuery: "",
+    mapYear: null,
+    leafletMap: null,
+    leafletTileLayer: null,
     layout: localStorage.getItem("gallery_layout") || "carousel",
     chunkSize: Math.min(15, Math.max(1, Number(localStorage.getItem("gallery_chunk") || 15))),
     yearsCache: null,
@@ -44,6 +49,9 @@
   const btnSlideshow = document.getElementById("btn-slideshow");
   const btnTheme = document.getElementById("btn-theme");
   const themeIcon = document.getElementById("theme-icon");
+  const btnMap = document.getElementById("btn-map");
+  const searchInput = document.getElementById("search-input");
+  const searchClear = document.getElementById("search-clear");
 
   // Lightbox elements
   const lightbox = document.getElementById("lightbox");
@@ -143,6 +151,11 @@
       state.activeObserver.disconnect();
       state.activeObserver = null;
     }
+    if (state.leafletMap) {
+      state.leafletMap.remove();
+      state.leafletMap = null;
+      state.leafletTileLayer = null;
+    }
   }
 
   function makeCarouselWrapper(trackEl) {
@@ -224,13 +237,14 @@
   // -- Header controls & Breadcrumbs ----------------------------------------
 
   function updateToolbar() {
-    const isPhotos = state.level === "photos";
+    const isPhotosLike = state.level === "photos" || state.level === "city";
     const isYearsOrMonths = state.level === "years" || state.level === "months";
 
+    btnMap.classList.toggle("active", state.level === "map");
     btnShuffle.hidden = !isYearsOrMonths;
-    layoutToggle.hidden = !(state.level === "years" || state.level === "months" || isPhotos);
-    chunkPicker.hidden = !(isPhotos && state.layout === "carousel");
-    btnSlideshow.hidden = !(isPhotos && state.currentPhotos.length > 0);
+    layoutToggle.hidden = !(isYearsOrMonths || isPhotosLike);
+    chunkPicker.hidden = !(isPhotosLike && state.layout === "carousel");
+    btnSlideshow.hidden = !(isPhotosLike && state.currentPhotos.length > 0);
 
     layoutToggle.querySelectorAll(".seg-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.layout === state.layout);
@@ -274,6 +288,15 @@
     if (state.week) {
       addSep();
       addCrumb(state.currentWeekTitle || `Semana ${state.week}`, true);
+    } else if (state.level === "map") {
+      addSep();
+      addCrumb(state.mapYear ? `Mapa ${state.mapYear}` : "Mapa de viajes", true);
+    } else if (state.level === "search") {
+      addSep();
+      addCrumb(`Búsqueda: "${state.searchQuery}"`, true);
+    } else if (state.level === "city") {
+      addSep();
+      addCrumb(`📍 ${state.city}`, true);
     }
   }
 
@@ -960,6 +983,377 @@
     }
   }
 
+  // -- Search Results View --------------------------------------------------
+
+  async function openSearch(query, { push = false } = {}) {
+    const q = (query || "").trim();
+    if (!q) {
+      openYears({ direction: "out" });
+      return;
+    }
+    state.level = "search";
+    state.year = null;
+    state.month = null;
+    state.week = null;
+    state.city = null;
+    state.searchQuery = q;
+    state.currentPhotos = [];
+    renderBreadcrumbs();
+    updateToolbar();
+
+    const res = await fetch(`/api/gallery/search?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (state.level !== "search" || state.searchQuery !== q) return;
+
+    await transitionStage((shell) => {
+      const header = document.createElement("div");
+      header.className = "view-header";
+      header.innerHTML = `
+        <div>
+          <h1 class="view-title">Resultados para “${q.replace(/</g, "&lt;")}”</h1>
+          <p class="view-subtitle">
+            ${data.places.length} ${data.places.length === 1 ? "lugar" : "lugares"} · ${data.months.length} ${data.months.length === 1 ? "mes" : "meses"}
+          </p>
+        </div>
+      `;
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "ghost-btn";
+      backBtn.textContent = "← Volver a Años";
+      backBtn.addEventListener("click", () => {
+        searchInput.value = "";
+        searchClear.hidden = true;
+        openYears({ direction: "out" });
+      });
+      header.appendChild(backBtn);
+      shell.appendChild(header);
+
+      if (!data.places.length && !data.months.length) {
+        shell.insertAdjacentHTML(
+          "beforeend",
+          `<div class="empty-state"><p>No se encontraron lugares ni meses para “${q.replace(/</g, "&lt;")}”.</p></div>`
+        );
+        return;
+      }
+
+      if (data.places.length) {
+        const sec = document.createElement("section");
+        sec.className = "search-section";
+        sec.innerHTML = `<h2>📍 Lugares (${data.places.length})</h2>`;
+        const grid = document.createElement("div");
+        grid.className = "places-grid";
+        for (const pl of data.places) {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "place-card";
+          const ySpan = pl.min_year === pl.max_year ? pl.min_year : `${pl.min_year}–${pl.max_year}`;
+          card.innerHTML = `
+            ${pl.cover_photo_id ? `<img src="${thumbUrl(pl.cover_photo_id, 400)}" alt="${pl.city}" loading="lazy" decoding="async"/>` : ""}
+            <div class="card-scrim"></div>
+            <div class="place-card-body">
+              <div class="place-name">${pl.city}</div>
+              <div class="place-sub">${fmtNum(pl.photo_count)} fotos · ${ySpan || ""}</div>
+            </div>
+          `;
+          card.addEventListener("click", () =>
+            openCityPhotos(pl.city, { direction: "in", originEl: card })
+          );
+          grid.appendChild(card);
+        }
+        sec.appendChild(grid);
+        shell.appendChild(sec);
+      }
+
+      if (data.months.length) {
+        const sec = document.createElement("section");
+        sec.className = "search-section";
+        sec.innerHTML = `<h2>📅 Meses (${data.months.length})</h2>`;
+        const grid = document.createElement("div");
+        grid.className = "months-grid";
+        for (const m of data.months) {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "month-card";
+          card.innerHTML = `
+            <div class="month-cover">
+              ${m.cover_photo_id ? `<img src="${thumbUrl(m.cover_photo_id, 400)}" alt="${m.title}" loading="lazy" decoding="async"/>` : ""}
+            </div>
+            <div class="month-info">
+              <div class="month-title">${formatTitleWithCitiesHtml(m.base_title, m.cities)}</div>
+              <div class="month-sub"><span>${fmtNum(m.photo_count)} fotos</span></div>
+            </div>
+          `;
+          card.addEventListener("click", () =>
+            openWeeks(m.year, m.month, { direction: "in", originEl: card })
+          );
+          grid.appendChild(card);
+        }
+        sec.appendChild(grid);
+        shell.appendChild(sec);
+      }
+    }, { direction: "in" });
+  }
+
+  // -- City Photos Gallery View (from Search or Map) ------------------------
+
+  async function openCityPhotos(cityName, { year = null, direction = "in", originEl = null } = {}) {
+    state.level = "city";
+    state.year = null;
+    state.month = null;
+    state.week = null;
+    state.city = cityName;
+
+    const qs = year ? `?year=${year}` : "";
+    const res = await fetch(`/api/gallery/city/${encodeURIComponent(cityName)}/photos${qs}`);
+    const data = await res.json();
+    state.currentPhotos = data.photos || [];
+    renderBreadcrumbs();
+    updateToolbar();
+
+    await transitionStage((shell) => {
+      const header = document.createElement("div");
+      header.className = "view-header";
+
+      const left = document.createElement("div");
+      left.innerHTML = `
+        <h1 class="view-title">${data.title}</h1>
+        <p class="view-subtitle">
+          ${fmtNum(data.photo_count)} ${data.photo_count === 1 ? "foto" : "fotos"}
+          ${state.layout === "carousel" && data.photo_count > state.chunkSize
+            ? ` · divididas en ${Math.ceil(data.photo_count / state.chunkSize)} carruseles (máx. ${state.chunkSize} por carrusel)`
+            : ""}
+        </p>
+      `;
+
+      const navBtns = document.createElement("div");
+      navBtns.className = "header-nav-btns";
+
+      const mapBack = document.createElement("button");
+      mapBack.type = "button";
+      mapBack.className = "ghost-btn";
+      mapBack.textContent = "🗺️ Volver al Mapa";
+      mapBack.addEventListener("click", () => openMap({ year: state.mapYear, direction: "out" }));
+      navBtns.appendChild(mapBack);
+
+      if (state.searchQuery) {
+        const searchBack = document.createElement("button");
+        searchBack.type = "button";
+        searchBack.className = "ghost-btn";
+        searchBack.textContent = `← Búsqueda "${state.searchQuery}"`;
+        searchBack.addEventListener("click", () => openSearch(state.searchQuery));
+        navBtns.appendChild(searchBack);
+      }
+
+      header.append(left, navBtns);
+      shell.appendChild(header);
+
+      if (!state.currentPhotos.length) {
+        shell.insertAdjacentHTML("beforeend", `<div class="empty-state"><p>No hay fotos en esta ubicación.</p></div>`);
+        return;
+      }
+      if (state.layout === "grid") renderPhotosGrid(shell, state.currentPhotos);
+      else renderChunkedCarousels(shell, state.currentPhotos);
+    }, { direction, originEl });
+  }
+
+  // -- Interactive Travel Map View (Leaflet + MarkerCluster) ----------------
+
+  function mapTileUrlForTheme(theme) {
+    if (theme === "light") {
+      return "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
+    }
+    return "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+  }
+
+  async function openMap({ year = null, direction = "in" } = {}) {
+    state.level = "map";
+    state.year = null;
+    state.month = null;
+    state.week = null;
+    state.city = null;
+    state.mapYear = year;
+    state.currentPhotos = [];
+    renderBreadcrumbs();
+    updateToolbar();
+
+    const qs = year ? `?year=${year}` : "";
+    const res = await fetch(`/api/gallery/map${qs}`);
+    const data = await res.json();
+
+    await transitionStage((shell) => {
+      const header = document.createElement("div");
+      header.className = "view-header";
+      header.innerHTML = `
+        <div>
+          <h1 class="view-title">🗺️ Mapa de tus Viajes${year ? ` · ${year}` : ""}</h1>
+          <p class="view-subtitle">
+            ${fmtNum(data.total_places)} lugares · ${fmtNum(data.total_geo_photos)} fotos geolocalizadas
+          </p>
+        </div>
+      `;
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "ghost-btn";
+      backBtn.textContent = "← Volver a Años";
+      backBtn.addEventListener("click", () => openYears({ direction: "out" }));
+      header.appendChild(backBtn);
+      shell.appendChild(header);
+
+      // Year filter pills
+      const strip = document.createElement("div");
+      strip.className = "pill-strip";
+      const allPill = document.createElement("button");
+      allPill.type = "button";
+      allPill.className = "jump-pill" + (!year ? " active" : "");
+      allPill.textContent = "Todos los años";
+      allPill.addEventListener("click", () => openMap({ year: null, direction: "in" }));
+      strip.appendChild(allPill);
+
+      for (const y of data.available_years || []) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "jump-pill" + (year === y ? " active" : "");
+        pill.textContent = String(y);
+        pill.addEventListener("click", () => openMap({ year: y, direction: "in" }));
+        strip.appendChild(pill);
+      }
+      shell.appendChild(strip);
+
+      // Map container
+      const mapCard = document.createElement("div");
+      mapCard.className = "map-container-card";
+      const mapDiv = document.createElement("div");
+      mapDiv.id = "travel-map";
+      mapCard.appendChild(mapDiv);
+      shell.appendChild(mapCard);
+
+      // Top destinations strip below map
+      const topSec = document.createElement("section");
+      topSec.className = "map-top-places";
+      topSec.innerHTML = `<h2>📍 Destinos destacados</h2>`;
+      const topTrack = document.createElement("div");
+      topTrack.className = "carousel-track";
+      topSec.appendChild(makeCarouselWrapper(topTrack));
+      shell.appendChild(topSec);
+
+      // Initialize Leaflet once DOM is attached
+      requestAnimationFrame(() => {
+        if (typeof window.L === "undefined") {
+          mapDiv.innerHTML = `<div class="empty-state"><p>No se pudo cargar Leaflet (revisa tu conexión a internet para los mapas).</p></div>`;
+          return;
+        }
+        const L = window.L;
+        const map = L.map(mapDiv, {
+          center: [39.5, -2.5],
+          zoom: 5,
+          zoomControl: true,
+        });
+        state.leafletMap = map;
+
+        const theme = document.documentElement.getAttribute("data-theme") || "dark";
+        state.leafletTileLayer = L.tileLayer(mapTileUrlForTheme(theme), {
+          attribution: "&copy; OpenStreetMap &copy; CARTO",
+          subdomains: "abcd",
+          maxZoom: 19,
+        }).addTo(map);
+
+        const cluster = typeof L.markerClusterGroup === "function"
+          ? L.markerClusterGroup({
+              maxClusterRadius: 48,
+              spiderfyOnMaxZoom: true,
+              showCoverageOnHover: false,
+              iconCreateFunction: (c) => {
+                const count = c.getChildCount();
+                return L.divIcon({
+                  html: `<div>${count}</div>`,
+                  className: "marker-cluster-custom",
+                  iconSize: [46, 46],
+                });
+              },
+            })
+          : L.layerGroup();
+
+        const markerByCity = new Map();
+        const bounds = [];
+
+        for (const pt of data.points || []) {
+          bounds.push([pt.lat, pt.lon]);
+          const pinHtml = `
+            <div class="photo-pin" title="${pt.city} (${pt.photo_count} fotos)">
+              <img src="${thumbUrl(pt.cover_photo_id, 400)}" alt="${pt.city}" loading="lazy"/>
+              <span class="photo-pin-badge">${pt.photo_count > 999 ? "999+" : pt.photo_count}</span>
+            </div>
+          `;
+          const icon = L.divIcon({
+            html: pinHtml,
+            className: "photo-pin-icon",
+            iconSize: [48, 48],
+            iconAnchor: [24, 24],
+            popupAnchor: [0, -24],
+          });
+
+          const marker = L.marker([pt.lat, pt.lon], { icon });
+          const ySpan = pt.min_year === pt.max_year ? pt.min_year : `${pt.min_year}–${pt.max_year}`;
+
+          const popupEl = document.createElement("div");
+          popupEl.className = "map-popup-card";
+          popupEl.innerHTML = `
+            <img src="${thumbUrl(pt.cover_photo_id, 400)}" alt="${pt.city}"/>
+            <div class="map-popup-body">
+              <div class="map-popup-title">📍 ${pt.city}</div>
+              <div class="map-popup-meta">${fmtNum(pt.photo_count)} fotos · ${ySpan || ""}</div>
+              <button type="button" class="map-popup-btn">Ver fotos en carrusel →</button>
+            </div>
+          `;
+          popupEl.querySelector(".map-popup-btn").addEventListener("click", () => {
+            openCityPhotos(pt.city, { year: state.mapYear, direction: "in" });
+          });
+
+          marker.bindPopup(popupEl, { maxWidth: 250 });
+          cluster.addLayer(marker);
+          markerByCity.set(pt.city, { marker, pt });
+        }
+
+        map.addLayer(cluster);
+        if (bounds.length === 1) {
+          map.setView(bounds[0], 11);
+        } else if (bounds.length > 1) {
+          map.fitBounds(bounds, { padding: [40, 40], maxZoom: 11 });
+        }
+
+        // Populate top 24 destinations below map — click flies map to pin!
+        (data.points || []).slice(0, 24).forEach((pt) => {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "place-card";
+          card.style.flex = "0 0 210px";
+          card.innerHTML = `
+            <img src="${thumbUrl(pt.cover_photo_id, 400)}" alt="${pt.city}" loading="lazy"/>
+            <div class="card-scrim"></div>
+            <div class="place-card-body">
+              <div class="place-name">${pt.city}</div>
+              <div class="place-sub">${fmtNum(pt.photo_count)} fotos</div>
+            </div>
+          `;
+          card.addEventListener("click", () => {
+            const entry = markerByCity.get(pt.city);
+            if (!entry) return;
+            mapDiv.scrollIntoView({ behavior: "smooth", block: "center" });
+            if (typeof cluster.zoomToShowLayer === "function") {
+              cluster.zoomToShowLayer(entry.marker, () => {
+                entry.marker.openPopup();
+              });
+            } else {
+              map.flyTo([pt.lat, pt.lon], 12);
+              entry.marker.openPopup();
+            }
+          });
+          topTrack.appendChild(card);
+        });
+      });
+    }, { direction });
+  }
+
   // -- Fullscreen Lightbox Carousel -----------------------------------------
 
   function openLightbox(index) {
@@ -1125,6 +1519,9 @@
     document.documentElement.setAttribute("data-theme", theme);
     themeIcon.textContent = theme === "dark" ? "☀️" : "🌙";
     localStorage.setItem("gallery_theme", theme);
+    if (state.leafletTileLayer && typeof state.leafletTileLayer.setUrl === "function") {
+      state.leafletTileLayer.setUrl(mapTileUrlForTheme(theme));
+    }
   }
   applyTheme(localStorage.getItem("gallery_theme") || "dark");
   btnTheme.addEventListener("click", () => {
@@ -1134,7 +1531,42 @@
 
   document.getElementById("brand-home").addEventListener("click", (e) => {
     e.preventDefault();
+    searchInput.value = "";
+    searchClear.hidden = true;
     openYears({ direction: "out" });
+  });
+
+  btnMap.addEventListener("click", () => {
+    if (state.level === "map") openYears({ direction: "out" });
+    else openMap({ year: state.year || null, direction: "in" });
+  });
+
+  let searchDebounce = null;
+  searchInput.addEventListener("input", () => {
+    const val = searchInput.value.trim();
+    searchClear.hidden = !val;
+    clearTimeout(searchDebounce);
+    if (!val) {
+      if (state.level === "search") openYears({ direction: "out" });
+      return;
+    }
+    searchDebounce = setTimeout(() => openSearch(val), 240);
+  });
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      clearTimeout(searchDebounce);
+      openSearch(searchInput.value.trim());
+    } else if (e.key === "Escape") {
+      searchInput.value = "";
+      searchClear.hidden = true;
+      searchInput.blur();
+      if (state.level === "search") openYears({ direction: "out" });
+    }
+  });
+  searchClear.addEventListener("click", () => {
+    searchInput.value = "";
+    searchClear.hidden = true;
+    if (state.level === "search") openYears({ direction: "out" });
   });
 
   btnShuffle.addEventListener("click", () => {
@@ -1153,6 +1585,7 @@
     if (state.level === "years") openYears({ direction: "in", push: false });
     else if (state.level === "months") openMonths(state.year, { direction: "in", push: false });
     else if (state.level === "photos") openWeekPhotos(state.year, state.month, state.week, { direction: "in", push: false });
+    else if (state.level === "city") openCityPhotos(state.city, { year: state.mapYear, direction: "in" });
   });
 
   chunkSelect.addEventListener("change", () => {
@@ -1160,6 +1593,8 @@
     localStorage.setItem("gallery_chunk", String(state.chunkSize));
     if (state.level === "photos") {
       openWeekPhotos(state.year, state.month, state.week, { direction: "in", push: false });
+    } else if (state.level === "city") {
+      openCityPhotos(state.city, { year: state.mapYear, direction: "in" });
     }
   });
 
@@ -1205,7 +1640,13 @@
       closeVideoModal();
       return;
     }
-    if (!lightbox.open) return;
+    if (!lightbox.open) {
+      if (e.key === "/" && document.activeElement !== searchInput && !videoModal.open) {
+        e.preventDefault();
+        searchInput.focus();
+      }
+      return;
+    }
     if (e.key === "ArrowRight") { e.preventDefault(); stepLightbox(1); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); stepLightbox(-1); }
     else if (e.key === "Escape") { e.preventDefault(); closeLightbox(); }

@@ -25,7 +25,10 @@ from .database import (
     get_gallery_months,
     get_gallery_week_photos,
     get_gallery_weeks,
+    get_gallery_city_photos,
+    get_gallery_map_points,
     get_gallery_years,
+    search_gallery,
     get_jobs,
     get_photo_paths,
     get_photos_filtered,
@@ -129,6 +132,24 @@ def api_gallery_weeks(year: int, month: int):
     if month < 1 or month > 12:
         return jsonify({"error": "Invalid month"}), 400
     return jsonify(get_gallery_weeks(year, month))
+
+
+@app.route("/api/gallery/search")
+def api_gallery_search():
+    q = (request.args.get("q") or "").strip()
+    return jsonify(search_gallery(q))
+
+
+@app.route("/api/gallery/city/<path:city_name>/photos")
+def api_gallery_city_photos(city_name: str):
+    year = request.args.get("year", type=int)
+    return jsonify(get_gallery_city_photos(city_name, year=year))
+
+
+@app.route("/api/gallery/map")
+def api_gallery_map():
+    year = request.args.get("year", type=int)
+    return jsonify(get_gallery_map_points(year=year))
 
 
 @app.route("/api/gallery/location", methods=["POST"])

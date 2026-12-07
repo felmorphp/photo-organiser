@@ -709,3 +709,278 @@ def get_video_paths(video_id: int):
             "SELECT id, filename, original_path, dest_path FROM videos WHERE id=?",
             (video_id,),
         ).fetchone()
+
+
+# -- Search & Travel Map Queries ----------------------------------------------
+
+def _norm_text(s: str) -> str:
+    import unicodedata
+    if not s:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", str(s))
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
+
+
+def search_gallery(query: str, limit: int = 40) -> dict:
+    """
+    Accent-insensitive search across cities (EXIF + custom_locations),
+    months (Spanish name + year), and weeks.
+    """
+    q_norm = _norm_text(query)
+    if not q_norm:
+        return {"query": query, "places": [], "months": [], "weeks": []}
+    tokens = [t for t in q_norm.split() if t]
+
+    def _matches(haystack: str) -> bool:
+        h = _norm_text(haystack)
+        return all(t in h for t in tokens)
+
+    with _connect() as conn:
+        custom_map = _get_custom_locations_map(conn)
+
+        # 1) Matching EXIF cities
+        city_rows = conn.execute(
+            """SELECT city,
+                      COUNT(*) AS photo_count,
+                      MIN(substr(date_taken, 1, 4)) AS min_year,
+                      MAX(substr(date_taken, 1, 4)) AS max_year,
+                      MAX(id) AS cover_photo_id
+               FROM photos
+               WHERE status='copied' AND city IS NOT NULL AND city != ''
+               GROUP BY city
+               ORDER BY photo_count DESC"""
+        ).fetchall()
+
+        places_by_key = {}
+        for r in city_rows:
+            if _matches(r["city"]):
+                key = _norm_text(r["city"])
+                places_by_key[key] = {
+                    "city": r["city"],
+                    "photo_count": r["photo_count"],
+                    "min_year": r["min_year"],
+                    "max_year": r["max_year"],
+                    "cover_photo_id": r["cover_photo_id"],
+                    "source": "gps",
+                }
+
+        # Include matching custom_location labels as searchable places too
+        for (cy, cm, cw), lbl in custom_map.items():
+            for part in _split_label_cities(lbl):
+                if _matches(part):
+                    key = _norm_text(part)
+                    if key not in places_by_key:
+                        # Count photos in that month or week
+                        m_start = f"{cy:04d}-{cm:02d}-01"
+                        m_end = f"{cy + 1:04d}-01-01" if cm == 12 else f"{cy:04d}-{cm + 1:02d}-01"
+                        if cw == 0:
+                            s_str, e_str = m_start, m_end
+                        else:
+                            import calendar
+                            ld = calendar.monthrange(cy, cm)[1]
+                            d1, d2 = {1: (1, 7), 2: (8, 14), 3: (15, 21), 4: (22, ld)}[cw]
+                            s_str = f"{cy:04d}-{cm:02d}-{d1:02d}"
+                            e_str = f"{cy:04d}-{cm:02d}-{d2 + 1:02d}" if d2 < ld else m_end
+                        row_cnt = conn.execute(
+                            """SELECT COUNT(*) AS cnt, MAX(id) AS cid
+                               FROM photos
+                               WHERE status='copied' AND date_taken >= ? AND date_taken < ?""",
+                            (s_str, e_str),
+                        ).fetchone()
+                        places_by_key[key] = {
+                            "city": part,
+                            "photo_count": row_cnt["cnt"] if row_cnt else 0,
+                            "min_year": str(cy),
+                            "max_year": str(cy),
+                            "cover_photo_id": row_cnt["cid"] if row_cnt else None,
+                            "source": "custom",
+                        }
+
+        places = sorted(places_by_key.values(), key=lambda x: x["photo_count"], reverse=True)[:limit]
+
+        # 2) Matching months (by month name, year, EXIF cities, or custom locations)
+        ym_rows = conn.execute(
+            """SELECT CAST(substr(date_taken, 1, 4) AS INTEGER) AS y,
+                      CAST(substr(date_taken, 6, 2) AS INTEGER) AS m,
+                      COUNT(*) AS photo_count,
+                      MAX(id) AS cover_photo_id
+               FROM photos
+               WHERE status='copied' AND date_taken IS NOT NULL
+               GROUP BY y, m
+               ORDER BY y DESC, m DESC"""
+        ).fetchall()
+
+        # Pre-aggregate cities per (year, month) in one fast query
+        ym_city_rows = conn.execute(
+            """SELECT CAST(substr(date_taken, 1, 4) AS INTEGER) AS y,
+                      CAST(substr(date_taken, 6, 2) AS INTEGER) AS m,
+                      city, COUNT(*) AS cnt
+               FROM photos
+               WHERE status='copied' AND city IS NOT NULL AND city != ''
+               GROUP BY y, m, city
+               ORDER BY cnt DESC"""
+        ).fetchall()
+        ym_cities: dict = {}
+        for r in ym_city_rows:
+            ym_cities.setdefault((r["y"], r["m"]), []).append(r["city"])
+
+        months = []
+        for r in ym_rows:
+            y, m = r["y"], r["m"]
+            if not y or not m or m < 1 or m > 12:
+                continue
+            m_name = SPANISH_MONTHS[m]
+            base_title = f"{m_name.capitalize()} {y}"
+            c_list = []
+            if (y, m, 0) in custom_map:
+                c_list.extend(_split_label_cities(custom_map[(y, m, 0)]))
+            for w in (1, 2, 3, 4):
+                if (y, m, w) in custom_map:
+                    c_list.extend(_split_label_cities(custom_map[(y, m, w)]))
+            c_list.extend(ym_cities.get((y, m), []))
+            cities = _dedupe_cities(c_list, max_cities=None)
+            full_title = _month_title_with_cities(base_title, cities)
+            if _matches(full_title):
+                months.append({
+                    "year": y,
+                    "month": m,
+                    "base_title": base_title,
+                    "cities": cities,
+                    "title": full_title,
+                    "photo_count": r["photo_count"],
+                    "cover_photo_id": r["cover_photo_id"],
+                })
+                if len(months) >= limit:
+                    break
+
+    return {
+        "query": query,
+        "places": places,
+        "months": months,
+    }
+
+
+def get_gallery_city_photos(city_name: str, year: int | None = None) -> dict:
+    """
+    Return copied photos taken in *city_name* (accent-insensitive match on
+    EXIF `photos.city` OR custom month/week locations).
+    """
+    import calendar
+    target_norm = _norm_text(city_name)
+
+    with _connect() as conn:
+        # Find exact DB city spellings matching accent-insensitively
+        all_cities = conn.execute(
+            "SELECT DISTINCT city FROM photos WHERE status='copied' AND city IS NOT NULL AND city != ''"
+        ).fetchall()
+        matched_cities = [r["city"] for r in all_cities if _norm_text(r["city"]) == target_norm]
+
+        photos_by_id = {}
+        display_name = matched_cities[0] if matched_cities else city_name
+
+        if matched_cities:
+            placeholders = ",".join("?" for _ in matched_cities)
+            params = list(matched_cities)
+            year_clause = ""
+            if year is not None:
+                year_clause = " AND date_taken >= ? AND date_taken < ?"
+                params.extend([f"{year:04d}-01-01", f"{year + 1:04d}-01-01"])
+            rows = conn.execute(
+                f"""SELECT id, filename, date_taken, width, height, size_bytes, city
+                    FROM photos
+                    WHERE status='copied' AND city IN ({placeholders}){year_clause}
+                    ORDER BY date_taken DESC, id DESC""",
+                params,
+            ).fetchall()
+            for r in rows:
+                photos_by_id[r["id"]] = dict(r)
+
+        # Also check custom_locations matching this city name
+        custom_map = _get_custom_locations_map(conn, year)
+        for (cy, cm, cw), lbl in custom_map.items():
+            parts = _split_label_cities(lbl)
+            if any(_norm_text(p) == target_norm for p in parts):
+                m_start = f"{cy:04d}-{cm:02d}-01"
+                m_end = f"{cy + 1:04d}-01-01" if cm == 12 else f"{cy:04d}-{cm + 1:02d}-01"
+                if cw == 0:
+                    s_str, e_str = m_start, m_end
+                else:
+                    ld = calendar.monthrange(cy, cm)[1]
+                    d1, d2 = {1: (1, 7), 2: (8, 14), 3: (15, 21), 4: (22, ld)}[cw]
+                    s_str = f"{cy:04d}-{cm:02d}-{d1:02d}"
+                    e_str = f"{cy:04d}-{cm:02d}-{d2 + 1:02d}" if d2 < ld else m_end
+                rows = conn.execute(
+                    """SELECT id, filename, date_taken, width, height, size_bytes, city
+                       FROM photos
+                       WHERE status='copied' AND date_taken >= ? AND date_taken < ?
+                       ORDER BY date_taken DESC, id DESC""",
+                    (s_str, e_str),
+                ).fetchall()
+                for r in rows:
+                    d = dict(r)
+                    if not d.get("city"):
+                        d["city"] = display_name
+                    photos_by_id[r["id"]] = d
+
+    photos = sorted(
+        photos_by_id.values(),
+        key=lambda p: (p.get("date_taken") or "", p["id"]),
+        reverse=True,
+    )
+    return {
+        "city": display_name,
+        "year": year,
+        "title": f"📍 {display_name}" + (f" ({year})" if year else ""),
+        "photo_count": len(photos),
+        "photos": photos,
+    }
+
+
+def get_gallery_map_points(year: int | None = None) -> dict:
+    """
+    Return aggregated GPS locations grouped by city for the interactive Travel Map.
+    """
+    params = []
+    year_clause = ""
+    if year is not None:
+        year_clause = " AND date_taken >= ? AND date_taken < ?"
+        params.extend([f"{year:04d}-01-01", f"{year + 1:04d}-01-01"])
+
+    with _connect() as conn:
+        rows = conn.execute(
+            f"""SELECT city,
+                       AVG(latitude) AS lat,
+                       AVG(longitude) AS lon,
+                       COUNT(*) AS photo_count,
+                       MIN(substr(date_taken, 1, 4)) AS min_year,
+                       MAX(substr(date_taken, 1, 4)) AS max_year,
+                       MAX(id) AS cover_photo_id
+                FROM photos
+                WHERE status='copied'
+                  AND latitude IS NOT NULL AND longitude IS NOT NULL
+                  AND city IS NOT NULL AND city != ''{year_clause}
+                GROUP BY city
+                ORDER BY photo_count DESC""",
+            params,
+        ).fetchall()
+
+        avail_years = [
+            int(r["y"])
+            for r in conn.execute(
+                """SELECT DISTINCT substr(date_taken, 1, 4) AS y
+                   FROM photos
+                   WHERE status='copied' AND latitude IS NOT NULL
+                     AND city IS NOT NULL AND city != ''
+                   ORDER BY y DESC"""
+            ).fetchall()
+            if r["y"] and r["y"].isdigit()
+        ]
+
+    points = [dict(r) for r in rows]
+    return {
+        "year": year,
+        "total_places": len(points),
+        "total_geo_photos": sum(p["photo_count"] for p in points),
+        "available_years": avail_years,
+        "points": points,
+    }

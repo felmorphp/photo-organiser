@@ -4,7 +4,10 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Galería de Fotos — Photo Organizer</title>
-  <link rel="stylesheet" href="/static/gallery.css?v=5"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" crossorigin=""/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" crossorigin=""/>
+  <link rel="stylesheet" href="/static/gallery.css?v=6"/>
 </head>
 <body>
   <header class="topbar">
@@ -14,12 +17,27 @@
           <span class="brand-icon" aria-hidden="true">📷</span>
           <span>Mis Fotos</span>
         </a>
+        <button type="button" class="nav-pill map-pill" id="btn-map" title="Explorar tus viajes en el mapa">
+          🗺️ Mapa
+        </button>
         <a href="/" class="nav-pill">Panel</a>
       </div>
 
       <nav class="breadcrumbs" id="breadcrumbs" aria-label="Navegación">
         <button class="crumb active" data-level="years">Años</button>
       </nav>
+
+      <div class="search-box" role="search">
+        <span class="search-icon" aria-hidden="true">🔍</span>
+        <input
+          id="search-input"
+          type="search"
+          placeholder="Buscar ciudad, mes o año… (/)"
+          autocomplete="off"
+          aria-label="Buscar fotos por ciudad, mes o año"
+        />
+        <button type="button" class="search-clear" id="search-clear" aria-label="Limpiar búsqueda" hidden>✕</button>
+      </div>
 
       <div class="topbar-actions" id="topbar-actions">
         <button class="icon-btn" id="btn-shuffle" title="Elegir nuevas portadas aleatorias" hidden>
@@ -108,6 +126,8 @@
       week: {{ initial_week|tojson }},
     };
   </script>
-  <script src="/static/gallery.js?v=5" defer></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" crossorigin="" defer></script>
+  <script src="/static/gallery.js?v=6" defer></script>
 </body>
 </html>
