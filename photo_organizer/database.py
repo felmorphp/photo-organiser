@@ -300,7 +300,7 @@ def _split_label_cities(label: str) -> list:
     return [p for p in parts if p]
 
 
-def _dedupe_cities(city_list, max_cities: int = 3) -> list:
+def _dedupe_cities(city_list, max_cities: int | None = None) -> list:
     seen = set()
     out = []
     for c in city_list:
@@ -313,7 +313,7 @@ def _dedupe_cities(city_list, max_cities: int = 3) -> list:
         if key not in seen:
             seen.add(key)
             out.append(clean)
-        if len(out) >= max_cities:
+        if max_cities is not None and len(out) >= max_cities:
             break
     return out
 
@@ -362,7 +362,7 @@ def _get_custom_locations_map(conn, year: int | None = None) -> dict:
     return {(r["year"], r["month"], r["week"]): r["label"] for r in rows}
 
 
-def _top_cities_for_range(conn, start_str: str, end_str: str, max_cities: int = 3) -> list:
+def _top_cities_for_range(conn, start_str: str, end_str: str, max_cities: int | None = None) -> list:
     rows = conn.execute(
         """SELECT city, COUNT(*) AS cnt
            FROM photos
@@ -376,20 +376,18 @@ def _top_cities_for_range(conn, start_str: str, end_str: str, max_cities: int = 
 
 
 def _resolve_month_cities(conn, custom_map: dict, year: int, month: int, m_start: str, m_end: str) -> tuple[list, str]:
-    """Return (cities_list, custom_month_label). Priority: month custom -> week customs + EXIF GPS."""
+    """Return (all_cities_list, custom_month_label) combining month custom, week customs, and all EXIF GPS cities."""
     month_custom = custom_map.get((year, month, 0), "")
-    if month_custom:
-        return _dedupe_cities(_split_label_cities(month_custom), max_cities=4), month_custom
-
     week_custom_cities = []
     for w in (1, 2, 3, 4):
         lbl = custom_map.get((year, month, w))
         if lbl:
             week_custom_cities.extend(_split_label_cities(lbl))
 
-    exif_cities = _top_cities_for_range(conn, m_start, m_end, max_cities=3)
-    combined = _dedupe_cities(week_custom_cities + exif_cities, max_cities=3)
-    return combined, ""
+    exif_cities = _top_cities_for_range(conn, m_start, m_end, max_cities=None)
+    month_custom_cities = _split_label_cities(month_custom) if month_custom else []
+    combined = _dedupe_cities(month_custom_cities + week_custom_cities + exif_cities, max_cities=None)
+    return combined, month_custom
 
 
 def get_gallery_years() -> list:
@@ -441,8 +439,8 @@ def get_gallery_years() -> list:
             for (cy, cm, cw), lbl in custom_map.items():
                 if cy == yi:
                     custom_year_cities.extend(_split_label_cities(lbl))
-            exif_cities = _top_cities_for_range(conn, y_start, y_end, max_cities=3)
-            cities = _dedupe_cities(custom_year_cities + exif_cities, max_cities=3)
+            exif_cities = _top_cities_for_range(conn, y_start, y_end, max_cities=5)
+            cities = _dedupe_cities(custom_year_cities + exif_cities, max_cities=5)
             years_data.append({
                 "year": yi,
                 "photo_count": cnt,
@@ -596,9 +594,9 @@ def get_gallery_weeks(year: int, month: int) -> dict:
             cover_id = random.choice(ids)
             w_custom = custom_map.get((year, month, w), "")
             if w_custom:
-                w_cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=4)
+                w_cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=None)
             else:
-                w_cities = _dedupe_cities([c for c, _ in week_city_counts[w].most_common()], max_cities=3)
+                w_cities = _dedupe_cities([c for c, _ in week_city_counts[w].most_common()], max_cities=None)
             base_w_title = f"Semana {w} del {d1} al {d2} de {m_name} {year}"
             weeks_data.append({
                 "year": year,
@@ -675,10 +673,10 @@ def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
     photos = [dict(r) for r in rows]
     w_custom = custom_map.get((year, month, week), "")
     if w_custom:
-        cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=4)
+        cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=None)
     else:
         c_counts = Counter(str(p["city"]).strip() for p in photos if p.get("city"))
-        cities = _dedupe_cities([c for c, _ in c_counts.most_common()], max_cities=3)
+        cities = _dedupe_cities([c for c, _ in c_counts.most_common()], max_cities=None)
     base_title = f"Semana {week} del {d1} al {d2} de {m_name} {year}"
     return {
         "year": year,
