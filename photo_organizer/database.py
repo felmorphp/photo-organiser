@@ -763,6 +763,20 @@ def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
     }
 
 
+def delete_photo_record(photo_id: int):
+    """Delete a photo row from the database and return its previous row dict (or None)."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, filename, original_path, dest_path FROM photos WHERE id=?",
+            (photo_id,),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM photos WHERE id=?", (photo_id,))
+        conn.commit()
+        return dict(row)
+
+
 def get_photo_paths(photo_id: int):
     with _connect() as conn:
         return conn.execute(

@@ -21,6 +21,7 @@ from PIL import Image, ImageOps
 from .database import (
     _connect,
     create_job,
+    delete_photo_record,
     finish_job,
     get_gallery_months,
     get_gallery_week_photos,
@@ -232,6 +233,36 @@ def api_thumb(photo_id: int):
     except Exception:
         # Fallback to original if Pillow cannot decode
         return send_file(src)
+
+
+@app.route("/api/photo/<int:photo_id>", methods=["DELETE"])
+def api_photo_delete(photo_id: int):
+    row = delete_photo_record(photo_id)
+    if not row:
+        return jsonify({"error": "Photo not found"}), 404
+
+    file_deleted = False
+    dest_path = row.get("dest_path")
+    if dest_path:
+        p = Path(dest_path)
+        # Only remove the organized gallery file (never touch source backups on /Volumes/second)
+        try:
+            if p.exists() and str(p).startswith("/Volumes/first/fotos/"):
+                p.unlink()
+                file_deleted = True
+        except OSError:
+            pass
+
+    # Clean cached thumbnails across all sizes
+    for s in ALLOWED_THUMB_SIZES:
+        cf = THUMB_CACHE_DIR / str(s) / f"{photo_id}.jpg"
+        if cf.exists():
+            try:
+                cf.unlink()
+            except OSError:
+                pass
+
+    return jsonify({"ok": True, "id": photo_id, "file_deleted": file_deleted})
 
 
 @app.route("/api/photo/<int:photo_id>/full")

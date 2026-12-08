@@ -1518,3 +1518,53 @@ dialog.video-modal::backdrop {
   background: rgba(217, 119, 6, 0.12);
   color: #b45309;
 }
+
+/* Small X delete button on each photo tile */
+.photo-delete-btn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 4;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(10, 12, 18, 0.72);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  backdrop-filter: blur(6px);
+  transition: opacity 0.18s ease, background 0.18s ease, transform 0.18s var(--ease);
+}
+.photo-tile:hover .photo-delete-btn,
+.photo-tile:focus-within .photo-delete-btn,
+.photo-delete-btn:focus-visible {
+  opacity: 1;
+}
+.photo-delete-btn:hover {
+  background: #dc2626;
+  border-color: #ef4444;
+  transform: scale(1.1);
+}
+.photo-tile.removing {
+  opacity: 0;
+  transform: scale(0.75);
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+@media (hover: none) {
+  .photo-delete-btn {
+    opacity: 0.85;
+  }
+}
+
+.lb-btn.lb-delete:hover {
+  background: rgba(220, 38, 38, 0.85);
+  border-color: #ef4444;
+}

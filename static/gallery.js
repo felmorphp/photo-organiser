@@ -61,6 +61,7 @@
   const lbDate = document.getElementById("lb-date");
   const lbDims = document.getElementById("lb-dims");
   const lbDownload = document.getElementById("lb-download");
+  const lbDelete = document.getElementById("lb-delete");
   const lbPlay = document.getElementById("lb-play");
   const lbZoom = document.getElementById("lb-zoom");
   const lbClose = document.getElementById("lb-close");
@@ -881,10 +882,55 @@
     }
   }
 
+  async function deletePhotoById(photoId, tileEl = null) {
+    const ok = window.confirm("¿Eliminar esta foto de la galería y de la base de datos?\n(Tu copia original en el disco de backup no se toca.)");
+    if (!ok) return false;
+
+    try {
+      const res = await fetch(`/api/photo/${photoId}`, { method: "DELETE" });
+      if (!res.ok) {
+        alert("No se pudo eliminar la foto.");
+        return false;
+      }
+    } catch (err) {
+      alert("Error de red al eliminar la foto.");
+      return false;
+    }
+
+    // Remove from currentPhotos array
+    const idx = state.currentPhotos.findIndex((p) => p.id === photoId);
+    if (idx >= 0) state.currentPhotos.splice(idx, 1);
+
+    // Clear cached views so counts stay accurate on navigation
+    state.yearsCache = null;
+    if (state.year) state.monthsCache.delete(state.year);
+    if (state.year && state.month) state.weeksCache.delete(`${state.year}-${state.month}`);
+    if (state.year && state.month && state.week) {
+      state.photosCache.delete(`${state.year}-${state.month}-${state.week}`);
+    }
+
+    // Animate removal of tile from DOM (whether clicked on tile or from Lightbox)
+    const targetTile = tileEl || stage.querySelector(`.photo-tile[data-photo-id="${photoId}"]`);
+    if (targetTile) {
+      targetTile.classList.add("removing");
+      setTimeout(() => targetTile.remove(), 220);
+    }
+
+    // Update subtitle count live
+    const sub = stage.querySelector(".view-subtitle");
+    if (sub && (state.level === "photos" || state.level === "city")) {
+      const cnt = state.currentPhotos.length;
+      sub.textContent = `${fmtNum(cnt)} ${cnt === 1 ? "foto" : "fotos"}`;
+    }
+    return true;
+  }
+
   function createPhotoTile(photo, globalIndex) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "photo-tile";
+    const tile = document.createElement("div");
+    tile.className = "photo-tile";
+    tile.dataset.photoId = String(photo.id);
+    tile.setAttribute("role", "button");
+    tile.setAttribute("tabindex", "0");
 
     const img = document.createElement("img");
     img.src = thumbUrl(photo.id, 400);
@@ -894,13 +940,34 @@
     img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
     if (img.complete) img.classList.add("loaded");
 
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "photo-delete-btn";
+    delBtn.title = "Eliminar foto";
+    delBtn.setAttribute("aria-label", "Eliminar foto");
+    delBtn.textContent = "✕";
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deletePhotoById(photo.id, tile);
+    });
+
     const cap = document.createElement("span");
     cap.className = "photo-tile-caption";
     cap.innerHTML = `<span>${shortDayEs(photo.date_taken)}</span><span>#${globalIndex + 1}</span>`;
 
-    btn.append(img, cap);
-    btn.addEventListener("click", () => openLightbox(globalIndex));
-    return btn;
+    tile.append(img, delBtn, cap);
+    const openCurrent = () => {
+      const curIdx = state.currentPhotos.findIndex((p) => p.id === photo.id);
+      if (curIdx >= 0) openLightbox(curIdx);
+    };
+    tile.addEventListener("click", openCurrent);
+    tile.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openCurrent();
+      }
+    });
+    return tile;
   }
 
   function renderChunkedCarousels(shell, photos) {
@@ -1682,6 +1749,22 @@
   lbClose.addEventListener("click", closeLightbox);
   lbPlay.addEventListener("click", toggleSlideshow);
   lbZoom.addEventListener("click", (e) => toggleZoom(e));
+  async function deleteCurrentLightboxPhoto() {
+    const p = state.currentPhotos[state.lbIndex];
+    if (!p) return;
+    stopSlideshow();
+    const removed = await deletePhotoById(p.id);
+    if (!removed) return;
+    if (!state.currentPhotos.length) {
+      closeLightbox();
+      return;
+    }
+    if (state.lbIndex >= state.currentPhotos.length) {
+      state.lbIndex = state.currentPhotos.length - 1;
+    }
+    renderLightboxPhoto();
+  }
+  lbDelete.addEventListener("click", deleteCurrentLightboxPhoto);
   lbImg.addEventListener("click", (e) => toggleZoom(e));
   lbImg.addEventListener("mousemove", (e) => {
     if (!state.lbZoomed) return;
@@ -1726,6 +1809,7 @@
     else if (e.key === "Escape") { e.preventDefault(); closeLightbox(); }
     else if (e.key === " ") { e.preventDefault(); toggleSlideshow(); }
     else if (e.key.toLowerCase() === "z") { e.preventDefault(); toggleZoom(); }
+    else if (e.key === "Delete") { e.preventDefault(); deleteCurrentLightboxPhoto(); }
   });
 
   vmClose.addEventListener("click", closeVideoModal);
