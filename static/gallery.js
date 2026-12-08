@@ -883,8 +883,6 @@
   }
 
   async function deletePhotoById(photoId, tileEl = null) {
-    const ok = window.confirm("¿Eliminar esta foto de la galería y de la base de datos?\n(Tu copia original en el disco de backup no se toca.)");
-    if (!ok) return false;
 
     try {
       const res = await fetch(`/api/photo/${photoId}`, { method: "DELETE" });
