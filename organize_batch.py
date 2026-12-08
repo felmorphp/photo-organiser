@@ -204,6 +204,7 @@ def run_organize(
     dest_dir: str = DEFAULT_DEST,
     db_path: str = DEFAULT_DB,
     min_video_seconds: float = 20.0,
+    min_short_video_seconds: float = 8.0,
     batch_size_photos: int = 150,
     batch_size_videos: int = 10,
     pause_seconds: float = 1.5,
@@ -346,10 +347,12 @@ def run_organize(
                         continue
 
                     duration, date_taken = _video_info(full_path)
-                    if duration < min_video_seconds:
+                    if duration < min_short_video_seconds:
                         stats["videos_short_skipped"] += 1
                         continue
 
+                    is_short = duration < min_video_seconds
+                    kind = "short" if is_short else "video"
                     size_bytes = full_path.stat().st_size
                     dup = conn.execute(
                         """SELECT id FROM videos
@@ -364,14 +367,19 @@ def run_organize(
                             conn.execute(
                                 """INSERT OR IGNORE INTO videos
                                    (filename, original_path, dest_path, date_taken,
-                                    duration, size_bytes, status)
-                                   VALUES (?,?,?,?,?,?,?)""",
-                                (fname, str(full_path), None, date_taken, int(duration), size_bytes, "duplicada"),
+                                    duration, size_bytes, status, kind)
+                                   VALUES (?,?,?,?,?,?,?,?)""",
+                                (fname, str(full_path), None, date_taken, int(round(duration)), size_bytes, "duplicada", kind),
                             )
                         continue
 
-                    year, month = date_taken[:4], date_taken[5:7]
-                    folder = dest_root / year / month / "videos"
+                    year, month, day = date_taken[:4], date_taken[5:7], int(date_taken[8:10])
+                    if is_short:
+                        folder = dest_root / year / month / week_label(day) / "short-videos"
+                        name_prefix = "short"
+                    else:
+                        folder = dest_root / year / month / "videos"
+                        name_prefix = "video"
                     fkey = str(folder)
                     if fkey not in disk_checked_video_folders:
                         video_counters[fkey] = max(
@@ -383,7 +391,7 @@ def run_organize(
                     date_tag = date_taken.replace("-", "_")
                     while True:
                         video_counters[fkey] = video_counters.get(fkey, 0) + 1
-                        candidate = folder / f"video{video_counters[fkey]}_date_{date_tag}{ext}"
+                        candidate = folder / f"{name_prefix}{video_counters[fkey]}_date_{date_tag}{ext}"
                         if not candidate.exists():
                             break
 
@@ -393,9 +401,9 @@ def run_organize(
                         conn.execute(
                             """INSERT OR IGNORE INTO videos
                                (filename, original_path, dest_path, date_taken,
-                                duration, size_bytes, status)
-                               VALUES (?,?,?,?,?,?,?)""",
-                            (fname, str(full_path), str(candidate), date_taken, int(duration), size_bytes, "todo"),
+                                duration, size_bytes, status, kind)
+                               VALUES (?,?,?,?,?,?,?,?)""",
+                            (fname, str(full_path), str(candidate), date_taken, int(round(duration)), size_bytes, "todo", kind),
                         )
                 else:
                     stats["other_skipped"] += 1

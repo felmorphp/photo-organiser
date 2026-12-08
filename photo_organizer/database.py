@@ -105,6 +105,10 @@ def init_db() -> None:
         ):
             if col not in existing:
                 conn.execute(f"ALTER TABLE photos ADD COLUMN {col} {typedef}")
+        v_existing = {row[1] for row in conn.execute("PRAGMA table_info(videos)").fetchall()}
+        if "kind" not in v_existing:
+            conn.execute("ALTER TABLE videos ADD COLUMN kind TEXT NOT NULL DEFAULT 'video'")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_kind_date ON videos(kind, date_taken)")
         conn.commit()
 
 
@@ -624,13 +628,57 @@ def get_gallery_weeks(year: int, month: int) -> dict:
             })
 
         video_rows = conn.execute(
-            """SELECT id, filename, dest_path, date_taken, duration, size_bytes
+            """SELECT id, filename, dest_path, date_taken, duration, size_bytes,
+                      COALESCE(kind, 'video') AS kind
                FROM videos
                WHERE status='copied' AND date_taken >= ? AND date_taken < ?
                ORDER BY date_taken ASC, id ASC""",
             (m_start, m_end),
         ).fetchall()
-        videos = [dict(v) for v in video_rows]
+        videos = []
+        short_buckets = {1: [], 2: [], 3: [], 4: []}
+        for vr in video_rows:
+            vd = dict(vr)
+            if vd.get("kind") == "short":
+                dt = vd.get("date_taken") or ""
+                try:
+                    vday = int(dt[8:10])
+                except (ValueError, IndexError):
+                    vday = 1
+                vw = 1 if vday <= 7 else (2 if vday <= 14 else (3 if vday <= 21 else 4))
+                short_buckets[vw].append(vd)
+            else:
+                videos.append(vd)
+
+        # Ensure weeks that only have short videos are also included, and attach short_videos to each week
+        existing_week_nums = {w["week"] for w in weeks_data}
+        for w_num, d1, d2 in week_ranges:
+            if w_num not in existing_week_nums and short_buckets[w_num]:
+                w_custom = custom_map.get((year, month, w_num), "")
+                w_cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=None) if w_custom else []
+                base_w_title = f"Semana {w_num} del {d1} al {d2} de {m_name} {year}"
+                weeks_data.append({
+                    "year": year,
+                    "month": month,
+                    "week": w_num,
+                    "week_code": f"W{w_num}",
+                    "day_start": d1,
+                    "day_end": d2,
+                    "base_title": base_w_title,
+                    "cities": w_cities,
+                    "custom_location": w_custom,
+                    "title": _week_title_with_cities(base_w_title, w_cities),
+                    "short_title": f"Semana {w_num} ({d1}–{d2} {m_name[:3]})",
+                    "photo_count": 0,
+                    "cover_photo_id": None,
+                    "preview_ids": [],
+                })
+        weeks_data.sort(key=lambda x: x["week"])
+        for w_item in weeks_data:
+            sv = short_buckets[w_item["week"]]
+            w_item["short_videos"] = sv
+            w_item["short_video_count"] = len(sv)
+
         month_cities, month_custom = _resolve_month_cities(conn, custom_map, year, month, m_start, m_end)
 
     base_m_title = f"{m_name.capitalize()} {year}"
@@ -677,8 +725,18 @@ def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
                ORDER BY date_taken ASC, id ASC""",
             (start_str, end_str),
         ).fetchall()
+        sv_rows = conn.execute(
+            """SELECT id, filename, dest_path, date_taken, duration, size_bytes,
+                      COALESCE(kind, 'video') AS kind
+               FROM videos
+               WHERE status='copied' AND kind='short'
+                 AND date_taken >= ? AND date_taken < ?
+               ORDER BY date_taken ASC, id ASC""",
+            (start_str, end_str),
+        ).fetchall()
 
     photos = [dict(r) for r in rows]
+    short_videos = [dict(r) for r in sv_rows]
     w_custom = custom_map.get((year, month, week), "")
     if w_custom:
         cities = _dedupe_cities(_split_label_cities(w_custom), max_cities=None)
@@ -700,6 +758,8 @@ def get_gallery_week_photos(year: int, month: int, week: int) -> dict:
         "title": _week_title_with_cities(base_title, cities),
         "photo_count": len(photos),
         "photos": photos,
+        "short_videos": short_videos,
+        "short_video_count": len(short_videos),
     }
 
 

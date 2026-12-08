@@ -1493,3 +1493,28 @@ dialog.video-modal::backdrop {
 .leaflet-control-layers-expanded {
   padding: 6px 10px !important;
 }
+
+/* Short videos carousel inside week view */
+.short-videos-section {
+  margin-top: 0;
+  margin-bottom: 1.5rem;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.15rem 0.75rem;
+}
+.short-videos-section h2 {
+  font-size: 1rem;
+  margin-bottom: 0.7rem;
+}
+.short-video-card {
+  flex: 0 0 220px;
+}
+.week-count-badge.short-badge {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+[data-theme="light"] .week-count-badge.short-badge {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}

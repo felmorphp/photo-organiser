@@ -158,6 +158,52 @@
     }
   }
 
+  function buildVideoCarouselSection(headingText, videos, isShort = false) {
+    const vSec = document.createElement("section");
+    vSec.className = isShort ? "videos-section short-videos-section" : "videos-section";
+    vSec.innerHTML = `<h2>${headingText}</h2>`;
+
+    const track = document.createElement("div");
+    track.className = "carousel-track";
+
+    const vObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const img = entry.target;
+          vObserver.unobserve(img);
+          const vidId = Number(img.dataset.videoId);
+          img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+          img.addEventListener("error", () => { img.hidden = true; }, { once: true });
+          img.src = `/api/video/${vidId}/thumb`;
+        }
+      },
+      { rootMargin: "300px" }
+    );
+
+    for (const v of videos) {
+      const vCard = document.createElement("button");
+      vCard.type = "button";
+      vCard.className = isShort ? "video-card short-video-card" : "video-card";
+      vCard.innerHTML = `
+        <div class="video-thumb-wrap">
+          <img data-video-id="${v.id}" alt="Vista previa ${v.filename}" decoding="async"/>
+          <span class="video-play-badge" aria-hidden="true">▶</span>
+          <span class="video-dur-pill">${formatDuration(v.duration)}</span>
+        </div>
+        <div class="video-card-body">
+          <span class="video-name" title="${v.filename}">${v.filename}</span>
+          <span class="video-meta">${v.date_taken || ""}</span>
+        </div>
+      `;
+      vObserver.observe(vCard.querySelector("img"));
+      vCard.addEventListener("click", () => openVideoModal(v));
+      track.appendChild(vCard);
+    }
+    vSec.appendChild(makeCarouselWrapper(track));
+    return vSec;
+  }
+
   function makeCarouselWrapper(trackEl) {
     const wrapper = document.createElement("div");
     wrapper.className = "carousel-wrapper";
@@ -535,6 +581,7 @@
         <p class="view-subtitle">
           ${fmtNum(totalWeekPhotos)} fotos en ${data.weeks.length} ${data.weeks.length === 1 ? "semana" : "semanas"}
           ${data.videos.length ? ` · ${data.videos.length} ${data.videos.length === 1 ? "video" : "videos"}` : ""}
+          ${(() => { const sc = data.weeks.reduce((a, w) => a + (w.short_video_count || 0), 0); return sc ? ` · ${sc} short videos` : ""; })()}
         </p>
       `;
 
@@ -599,6 +646,7 @@
         titleBtn.innerHTML = `
           <span>${formatWeekTitleHtml(w.base_title || w.title, w.cities)}</span>
           <span class="week-count-badge">${fmtNum(w.photo_count)} fotos</span>
+          ${w.short_video_count ? `<span class="week-count-badge short-badge">🎞️ ${w.short_video_count} cortos</span>` : ""}
         `;
         titleBtn.addEventListener("click", () =>
           openWeekPhotos(state.year, state.month, w.week, { direction: "in", originEl: panel })
@@ -751,7 +799,7 @@
       left.innerHTML = `
         <h1 class="view-title">${formatWeekTitleHtml(data.base_title || data.title, data.cities)}</h1>
         <p class="view-subtitle">
-          ${fmtNum(data.photo_count)} ${data.photo_count === 1 ? "foto" : "fotos"}
+          ${fmtNum(data.photo_count)} ${data.photo_count === 1 ? "foto" : "fotos"}${data.short_video_count ? ` · ${data.short_video_count} short ${data.short_video_count === 1 ? "video" : "videos"}` : ""}
           ${state.layout === "carousel" && data.photo_count > state.chunkSize
             ? ` · divididas en ${Math.ceil(data.photo_count / state.chunkSize)} carruseles (máx. ${state.chunkSize} por carrusel)`
             : ""}
@@ -803,8 +851,20 @@
       header.append(left, navBtns);
       shell.appendChild(header);
 
+      if (data.short_videos && data.short_videos.length > 0) {
+        shell.appendChild(
+          buildVideoCarouselSection(
+            `🎞️ Short videos de esta semana (${data.short_videos.length})`,
+            data.short_videos,
+            true
+          )
+        );
+      }
+
       if (!state.currentPhotos.length) {
-        shell.insertAdjacentHTML("beforeend", `<div class="empty-state"><p>No hay fotos en esta semana.</p></div>`);
+        if (!data.short_videos || !data.short_videos.length) {
+          shell.insertAdjacentHTML("beforeend", `<div class="empty-state"><p>No hay fotos ni videos en esta semana.</p></div>`);
+        }
         return;
       }
 
