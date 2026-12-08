@@ -1158,11 +1158,19 @@
 
   // -- Interactive Travel Map View (Leaflet + MarkerCluster) ----------------
 
-  function mapTileUrlForTheme(theme) {
-    if (theme === "light") {
-      return "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
-    }
-    return "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+  function createMapLayers(L) {
+    const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19,
+    });
+    const satellite = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 18,
+      }
+    );
+    return { osm, satellite };
   }
 
   async function openMap({ year = null, direction = "in" } = {}) {
@@ -1250,12 +1258,20 @@
         });
         state.leafletMap = map;
 
-        const theme = document.documentElement.getAttribute("data-theme") || "dark";
-        state.leafletTileLayer = L.tileLayer(mapTileUrlForTheme(theme), {
-          attribution: "&copy; OpenStreetMap &copy; CARTO",
-          subdomains: "abcd",
-          maxZoom: 19,
-        }).addTo(map);
+        const { osm, satellite } = createMapLayers(L);
+        osm.addTo(map);
+        state.leafletTileLayer = osm;
+        mapDiv.classList.add("osm-dark-tiles");
+
+        L.control.layers(
+          { "🗺️ Mapa": osm, "🛰️ Satélite": satellite },
+          null,
+          { position: "topright" }
+        ).addTo(map);
+
+        map.on("baselayerchange", (ev) => {
+          mapDiv.classList.toggle("osm-dark-tiles", ev.name.includes("Mapa"));
+        });
 
         const cluster = typeof L.markerClusterGroup === "function"
           ? L.markerClusterGroup({
@@ -1519,9 +1535,7 @@
     document.documentElement.setAttribute("data-theme", theme);
     themeIcon.textContent = theme === "dark" ? "☀️" : "🌙";
     localStorage.setItem("gallery_theme", theme);
-    if (state.leafletTileLayer && typeof state.leafletTileLayer.setUrl === "function") {
-      state.leafletTileLayer.setUrl(mapTileUrlForTheme(theme));
-    }
+
   }
   applyTheme(localStorage.getItem("gallery_theme") || "dark");
   btnTheme.addEventListener("click", () => {

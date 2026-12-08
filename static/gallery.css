@@ -1478,3 +1478,18 @@ dialog.video-modal::backdrop {
   font-weight: 700;
   margin-bottom: 0.7rem;
 }
+
+/* Dark theme styling for OpenStreetMap tiles (keeps markers/popups untouched) */
+[data-theme="dark"] #travel-map.osm-dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
+}
+.leaflet-control-layers {
+  background: var(--bg-elev) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border-strong) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35) !important;
+}
+.leaflet-control-layers-expanded {
+  padding: 6px 10px !important;
+}
